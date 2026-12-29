@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
-import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc, query, orderBy, getDoc, updateDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc, query, orderBy, getDoc, updateDoc, setDoc, runTransaction } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 
 const firebaseConfig = {
@@ -663,6 +663,9 @@ window.aplicarPermisosVisuales = function(rol) {
     // Deshabilitar la barra de entrada para no permitir insertar
     const entryBar = document.querySelector('.entry-bar');
     if (entryBar) entryBar.style.display = puedeEditar ? 'block' : 'none';
+    if (typeof window.actualizarEncuestasAdmin === 'function') {
+        window.actualizarEncuestasAdmin();
+    }
 };
 
 // Monitor del estado de sesión
@@ -733,7 +736,11 @@ document.getElementById('registerForm')?.addEventListener('submit', async (e) =>
     const pass = document.getElementById('regPass').value;
     const nombre = document.getElementById('regNombre').value;
     const cargo = document.getElementById('regCargo').value; // Dato extra de ejemplo
-    const rol = document.getElementById('regRol')?.value || 'analista';
+    const rol = document.getElementById('regRol')?.value;
+    if (rol !== 'analista' && rol !== 'visor') {
+        alert('Seleccione un rol válido para crear la cuenta.');
+        return;
+    }
     
     try {
         // Crear usuario en Firebase Auth
@@ -4460,6 +4467,18 @@ function fechaEncuestaTexto(datos) {
         : 'No consignada';
 }
 
+function fechaEncuestaClave(datos) {
+    if (typeof datos?.fechaHoraLocal === 'string' && /^\d{4}-\d{2}-\d{2}/.test(datos.fechaHoraLocal)) {
+        return datos.fechaHoraLocal.slice(0, 10);
+    }
+    const fecha = fechaEncuestaAdmin(datos);
+    if (!fecha) return '';
+    const anio = fecha.getFullYear();
+    const mes = String(fecha.getMonth() + 1).padStart(2, '0');
+    const dia = String(fecha.getDate()).padStart(2, '0');
+    return `${anio}-${mes}-${dia}`;
+}
+
 function puntuacionEncuesta(datos, clave) {
     const valor = Number(datos?.calificaciones?.[clave]);
     return Number.isInteger(valor) && valor >= 1 && valor <= 5 ? valor : null;
@@ -4522,6 +4541,9 @@ function renderizarAnalisisEncuestas(encuestas) {
 
     cuerpo.innerHTML = encuestas.map(encuesta => {
         const promedio = promedioEncuesta(encuesta);
+        const botonEliminar = window.currentUserRole === 'admin'
+            ? `<button type="button" class="delete-survey" data-encuesta-accion="eliminar" data-encuesta-id="${escaparHtmlEncuesta(encuesta.id)}">Eliminar</button>`
+            : '';
         return `<tr>
             <td>${escaparHtmlEncuesta(fechaEncuestaTexto(encuesta))}</td>
             <td>${escaparHtmlEncuesta(encuesta.ruc || '—')}</td>
@@ -4532,10 +4554,39 @@ function renderizarAnalisisEncuestas(encuestas) {
             <td><div class="survey-admin-actions">
                 <button type="button" data-encuesta-accion="ver" data-encuesta-id="${escaparHtmlEncuesta(encuesta.id)}">Visualizar</button>
                 <button type="button" class="download-survey" data-encuesta-accion="descargar" data-encuesta-id="${escaparHtmlEncuesta(encuesta.id)}">Descargar PDF</button>
+                ${botonEliminar}
             </div></td>
         </tr>`;
     }).join('');
 }
+
+function actualizarFiltroEncuestasAdmin() {
+    const desde = document.getElementById('encuestasFechaDesde')?.value || '';
+    const hasta = document.getElementById('encuestasFechaHasta')?.value || '';
+    const estadoFiltro = document.getElementById('encuestasFiltroStatus');
+    if (desde && hasta && desde > hasta) {
+        if (estadoFiltro) estadoFiltro.textContent = 'La fecha inicial no puede ser posterior a la fecha final.';
+        return null;
+    }
+
+    const todas = [...encuestasAdminPorId.values()];
+    const filtradas = todas.filter(encuesta => {
+        const fecha = fechaEncuestaClave(encuesta);
+        if (!fecha && (desde || hasta)) return false;
+        return (!desde || fecha >= desde) && (!hasta || fecha <= hasta);
+    });
+    renderizarAnalisisEncuestas(filtradas);
+    if (estadoFiltro) {
+        estadoFiltro.textContent = desde || hasta
+            ? `Mostrando ${filtradas.length} de ${todas.length} encuestas entre las fechas seleccionadas.`
+            : `Mostrando todas las encuestas (${filtradas.length}).`;
+    }
+    return filtradas;
+}
+
+window.actualizarEncuestasAdmin = function() {
+    if (encuestasAdminCargadas) actualizarFiltroEncuestasAdmin();
+};
 
 window.cargarEncuestasAdmin = async function(forzarActualizacion = false) {
     const estado = document.getElementById('encuestasAdminStatus');
@@ -4553,8 +4604,8 @@ window.cargarEncuestasAdmin = async function(forzarActualizacion = false) {
         }));
         encuestas.sort((a, b) => (fechaEncuestaAdmin(b)?.getTime() || 0) - (fechaEncuestaAdmin(a)?.getTime() || 0));
         encuestasAdminPorId = new Map(encuestas.map(encuesta => [encuesta.id, encuesta]));
-        renderizarAnalisisEncuestas(encuestas);
         encuestasAdminCargadas = true;
+        actualizarFiltroEncuestasAdmin();
         if (estado) estado.textContent = `Se cargaron ${encuestas.length} encuestas.`;
     } catch (error) {
         console.error('No se pudieron cargar las encuestas para el panel administrativo.', error);
@@ -4683,6 +4734,150 @@ async function descargarEncuestaPdf(encuesta) {
     }
 }
 
+function exportarConsolidadoEncuestas() {
+    const encuestas = actualizarFiltroEncuestasAdmin();
+    if (!encuestas) return;
+    const estado = document.getElementById('encuestasAdminStatus');
+    if (!encuestas.length) {
+        if (estado) estado.textContent = 'No hay encuestas en el rango de fechas seleccionado para exportar.';
+        return;
+    }
+    if (!window.XLSX) {
+        throw new Error('No está disponible la herramienta de exportación Excel.');
+    }
+
+    const encabezados = [
+        'ID de encuesta', 'Fecha y hora', 'RUC', 'Empresa', 'Contacto',
+        'Atención recibida', 'Servicio ofertado', 'Cumplimiento de plazos',
+        'Información y resultados', 'Comparación con otras instituciones',
+        'Promedio individual', 'Frecuencia anual', 'Sugerencias y observaciones'
+    ];
+    const respuestas = encuestas.map(encuesta => ({
+        'ID de encuesta': encuesta.id,
+        'Fecha y hora': fechaEncuestaTexto(encuesta),
+        'RUC': encuesta.ruc || '',
+        'Empresa': encuesta.empresa || '',
+        'Contacto': encuesta.contacto || '',
+        'Atención recibida': puntuacionEncuesta(encuesta, 'atencion') ?? '',
+        'Servicio ofertado': puntuacionEncuesta(encuesta, 'servicioOfertado') ?? '',
+        'Cumplimiento de plazos': puntuacionEncuesta(encuesta, 'plazos') ?? '',
+        'Información y resultados': puntuacionEncuesta(encuesta, 'resultados') ?? '',
+        'Comparación con otras instituciones': puntuacionEncuesta(encuesta, 'comparacion') ?? '',
+        'Promedio individual': promedioEncuesta(encuesta) ?? '',
+        'Frecuencia anual': encuestaFrecuenciasAdmin[encuesta.frecuenciaAnual] || '',
+        'Sugerencias y observaciones': encuesta.sugerencias || ''
+    }));
+
+    const desde = document.getElementById('encuestasFechaDesde')?.value || '';
+    const hasta = document.getElementById('encuestasFechaHasta')?.value || '';
+    const libro = window.XLSX.utils.book_new();
+    const hojaRespuestas = window.XLSX.utils.json_to_sheet(respuestas, { header: encabezados });
+    hojaRespuestas['!cols'] = [
+        { wch: 24 }, { wch: 20 }, { wch: 14 }, { wch: 32 }, { wch: 28 },
+        { wch: 18 }, { wch: 18 }, { wch: 22 }, { wch: 24 }, { wch: 32 },
+        { wch: 18 }, { wch: 24 }, { wch: 60 }
+    ];
+    window.XLSX.utils.book_append_sheet(libro, hojaRespuestas, 'Respuestas');
+
+    const resumen = [
+        ['CONSOLIDADO DE ENCUESTAS DE SATISFACCIÓN'],
+        ['Fecha inicial', desde || 'Sin límite'],
+        ['Fecha final', hasta || 'Sin límite'],
+        ['Respuestas incluidas', encuestas.length],
+        [],
+        ['Pregunta', 'Promedio (1–5)', 'Cantidad de respuestas']
+    ];
+    encuestaPreguntasAdmin.forEach(pregunta => {
+        const puntuaciones = encuestas
+            .map(encuesta => puntuacionEncuesta(encuesta, pregunta.key))
+            .filter(valor => valor !== null);
+        const promedio = puntuaciones.length
+            ? puntuaciones.reduce((total, valor) => total + valor, 0) / puntuaciones.length
+            : '';
+        resumen.push([pregunta.texto, promedio, puntuaciones.length]);
+    });
+    const hojaResumen = window.XLSX.utils.aoa_to_sheet(resumen);
+    hojaResumen['!cols'] = [{ wch: 100 }, { wch: 20 }, { wch: 26 }];
+    window.XLSX.utils.book_append_sheet(libro, hojaResumen, 'Resumen');
+
+    const nombreDesde = desde || 'inicio';
+    const nombreHasta = hasta || 'sin-limite';
+    window.XLSX.writeFile(libro, `Consolidado_Encuestas_${nombreDesde}_${nombreHasta}.xlsx`);
+    if (estado) estado.textContent = `Se exportaron ${encuestas.length} encuestas a Excel.`;
+}
+
+async function eliminarEncuestaAdmin(encuesta, boton) {
+    const estado = document.getElementById('encuestasAdminStatus');
+    if (window.currentUserRole !== 'admin') {
+        if (estado) estado.textContent = 'Solo un usuario con rol admin puede eliminar encuestas.';
+        return;
+    }
+    const nombre = encuesta.empresa || 'empresa no consignada';
+    const confirmacion = window.confirm(
+        `¿Eliminar permanentemente la encuesta de ${nombre} del ${fechaEncuestaTexto(encuesta)}? Esta acción no se puede deshacer.`
+    );
+    if (!confirmacion) return;
+
+    if (boton) boton.disabled = true;
+    if (estado) estado.textContent = 'Eliminando encuesta…';
+    const surveyRef = doc(db, 'encuestas', encuesta.id);
+    try {
+        await runTransaction(db, async transaction => {
+            const surveySnapshot = await transaction.get(surveyRef);
+            if (!surveySnapshot.exists()) {
+                throw new Error('La encuesta ya no existe o fue eliminada por otro usuario.');
+            }
+
+            const surveyData = surveySnapshot.data();
+            const ruc = typeof surveyData.ruc === 'string' ? surveyData.ruc : '';
+            let lookupRef = null;
+            let lookupSnapshot = null;
+            if (/^\d{11}$/.test(ruc)) {
+                lookupRef = doc(db, 'encuestas_ruc', ruc);
+                lookupSnapshot = await transaction.get(lookupRef);
+            }
+
+            if (lookupRef && lookupSnapshot?.exists() && lookupSnapshot.data().surveyId === encuesta.id) {
+                transaction.delete(lookupRef);
+            }
+            transaction.delete(surveyRef);
+        });
+
+        encuestasAdminPorId.delete(encuesta.id);
+        actualizarFiltroEncuestasAdmin();
+        if (estado) estado.textContent = 'La encuesta se eliminó correctamente.';
+    } catch (error) {
+        console.error('No se pudo eliminar la encuesta.', error);
+        if (estado) {
+            estado.textContent = error.code === 'permission-denied'
+                ? 'Firebase no autorizó el borrado. Verifica que tu rol sea admin y que las reglas actualizadas estén publicadas.'
+                : `No fue posible eliminar la encuesta: ${error.message}`;
+        }
+    } finally {
+        if (boton?.isConnected) boton.disabled = false;
+    }
+}
+
+document.getElementById('btnFiltrarEncuestas')?.addEventListener('click', () => {
+    actualizarFiltroEncuestasAdmin();
+});
+
+document.getElementById('btnLimpiarFiltroEncuestas')?.addEventListener('click', () => {
+    document.getElementById('encuestasFechaDesde').value = '';
+    document.getElementById('encuestasFechaHasta').value = '';
+    actualizarFiltroEncuestasAdmin();
+});
+
+document.getElementById('btnExportarConsolidadoEncuestas')?.addEventListener('click', () => {
+    try {
+        exportarConsolidadoEncuestas();
+    } catch (error) {
+        console.error('No se pudo exportar el consolidado de encuestas.', error);
+        const estado = document.getElementById('encuestasAdminStatus');
+        if (estado) estado.textContent = `No fue posible exportar el consolidado: ${error.message}`;
+    }
+});
+
 document.getElementById('btnActualizarEncuestas')?.addEventListener('click', () => {
     window.cargarEncuestasAdmin(true);
 });
@@ -4695,6 +4890,10 @@ document.getElementById('encuestasAdminBody')?.addEventListener('click', async e
 
     if (boton.dataset.encuestaAccion === 'ver') {
         abrirVistaEncuesta(encuesta);
+        return;
+    }
+    if (boton.dataset.encuestaAccion === 'eliminar') {
+        await eliminarEncuestaAdmin(encuesta, boton);
         return;
     }
     if (boton.dataset.encuestaAccion === 'descargar') {

@@ -72,17 +72,37 @@ service cloud.firestore {
         && linkedSurveyMatches(ruc, data.surveyId, data.empresa, data.contacto);
     }
 
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/analistas/$(request.auth.uid))
+        && get(/databases/$(database)/documents/analistas/$(request.auth.uid)).data.rol == 'admin';
+    }
+
     match /encuestas/{surveyId} {
       allow create: if request.auth == null && validSurvey(request.resource.data);
+      allow read, create, update: if request.auth != null;
+      allow delete: if isAdmin();
     }
 
     match /encuestas_ruc/{ruc} {
       allow get: if request.auth == null && ruc.matches('^[0-9]{11}$');
       allow create, update: if request.auth == null && validLookup(ruc);
+      allow read, write: if request.auth != null;
     }
 
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+    match /analistas/{analystId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.auth.uid == analystId
+        && request.resource.data.rol in ['analista', 'visor'];
+      allow update, delete: if isAdmin();
+    }
+
+    match /{collectionName}/{document=**} {
+      allow read, write: if request.auth != null
+        && collectionName != 'encuestas'
+        && collectionName != 'encuestas_ruc'
+        && collectionName != 'analistas';
     }
   }
 }

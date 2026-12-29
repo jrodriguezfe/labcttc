@@ -132,6 +132,12 @@
         .survey-admin-actions { display: flex; flex-wrap: wrap; gap: 6px; }
         .survey-admin-actions button { padding: 6px 9px; border: 0; border-radius: 4px; color: #fff; background: #004a8f; cursor: pointer; }
         .survey-admin-actions .download-survey { background: #217346; }
+        .survey-admin-actions .delete-survey { background: #a52b2b; }
+        .survey-admin-filters { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin: 14px 0; padding: 12px; border: 1px solid #d9e2e8; border-radius: 8px; background: #fff; }
+        .survey-admin-filters label { display: flex; flex-direction: column; gap: 4px; color: #394750; font-size: .9em; }
+        .survey-admin-filters input { min-height: 36px; padding: 5px 8px; border: 1px solid #b8c5cc; border-radius: 4px; font: inherit; }
+        .survey-admin-filters button { min-height: 36px; padding: 7px 12px; border: 0; border-radius: 4px; color: #fff; background: #004a8f; cursor: pointer; }
+        .survey-admin-filters button:disabled { opacity: .6; cursor: wait; }
         #surveyAuditModal { display: none; position: fixed; z-index: 2000; inset: 0; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,.62); }
         #surveyAuditModal[aria-hidden="false"] { display: flex; }
         .survey-audit-modal-card { display: flex; flex-direction: column; width: min(950px, 100%); max-height: 94vh; overflow: hidden; border-radius: 8px; background: #edf0f2; box-shadow: 0 8px 32px rgba(0,0,0,.28); }
@@ -190,8 +196,8 @@
                         <option value="" disabled selected>Seleccione un Rol</option>
                         <option value="analista">Analista (Puede editar y guardar)</option>
                         <option value="visor">Visor (Solo lectura)</option>
-                        <option value="admin">Administrador (Control total)</option>
                     </select>
+                    <small style="color: #555;">El rol administrador debe asignarse desde la consola de Firebase.</small>
                     <button type="submit" class="btn-primary" style="padding: 12px; font-size: 16px; cursor: pointer;">Registrar</button>
                 </form>
                 <p style="margin-top: 20px; font-size: 0.9em;">¿Ya tienes cuenta? <br><button id="btnShowLogin" class="btn-secondary" style="margin-top: 10px; padding: 8px 12px; cursor: pointer;">Volver a Iniciar Sesión</button></p>
@@ -1886,6 +1892,18 @@
                 </div>
                 <p id="encuestasAdminStatus" role="status" aria-live="polite" style="margin: 10px 0; color: #555;"></p>
                 <div id="encuestasAdminResumen" class="survey-admin-summary"></div>
+                <div class="survey-admin-filters">
+                    <label for="encuestasFechaDesde">Desde
+                        <input id="encuestasFechaDesde" type="date">
+                    </label>
+                    <label for="encuestasFechaHasta">Hasta
+                        <input id="encuestasFechaHasta" type="date">
+                    </label>
+                    <button id="btnFiltrarEncuestas" type="button">Aplicar fechas</button>
+                    <button id="btnLimpiarFiltroEncuestas" type="button">Mostrar todas</button>
+                    <button id="btnExportarConsolidadoEncuestas" type="button">Descargar consolidado Excel</button>
+                </div>
+                <p id="encuestasFiltroStatus" role="status" aria-live="polite" style="margin: 8px 0; color: #555;"></p>
                 <h3 style="color: #004a8f;">Promedio por pregunta</h3>
                 <div class="survey-admin-table-wrap">
                     <table class="survey-admin-table" border="1">
