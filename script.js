@@ -4588,9 +4588,8 @@ function construirEncuestaAuditable(encuesta) {
             <span class="audit-brand">CTTC</span>
             <strong>CENTRO TECNOLÓGICO TEXTIL - CONFECCIONES</strong><br>
             LABORATORIO DE CALIDAD TEXTIL<br>
-            <strong>F28-SEN-DIRG-01&nbsp;&nbsp; Rev. 02</strong>
         </div>
-        <div class="audit-title-row">ENCUESTA DE OPINIÓN DEL CLIENTE SOBRE EL SERVICIO</div>
+        <div class="audit-title-row">ENCUESTA DE OPINIÓN DE LOS CLIENTES SOBRE LOS SERVICIOS DE ENSAYO TEXTILES DEL CTTC-SENATI</div>
         <table>
             <tbody>
                 ${detalle('ZONAL', 'Lima - Callao')}
@@ -4627,6 +4626,7 @@ function construirEncuestaAuditable(encuesta) {
             </tr></tbody>
         </table>
         <p class="audit-note">Documento generado desde la encuesta digital registrada. Los campos que no forman parte del formulario digital se muestran como “No consignado”.</p>
+        <p class="audit-document-code">F28-SEN-DIRG-01 2</p>
     </article>`;
 }
 
