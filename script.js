@@ -49,6 +49,9 @@ window.toggleSection = function(contentId, headerElement) {
     if (content.style.display === 'none') {
         content.style.display = 'block';
         if (icon) icon.innerText = '▼';
+        if (contentId === 'contentEncuestas' && typeof window.cargarEncuestasAdmin === 'function') {
+            window.cargarEncuestasAdmin();
+        }
             if (contentId === 'verificacionOhaus' && typeof window.setFechaHoraActual === 'function') {
                 window.setFechaHoraActual();
             }
@@ -59,7 +62,7 @@ window.toggleSection = function(contentId, headerElement) {
 };
 
 function colapsarSeccionesPrincipales() {
-    ['contentOtTray', 'contentEficacia', 'contentEquipos', 'contentCalendario'].forEach(contentId => {
+    ['contentOtTray', 'contentEficacia', 'contentEquipos', 'contentCalendario', 'contentEncuestas'].forEach(contentId => {
         const content = document.getElementById(contentId);
         if (content) content.style.display = 'none';
         const header = document.querySelector(`h2[onclick*="toggleSection('${contentId}'"]`);
@@ -4408,4 +4411,324 @@ document.getElementById('btnExportarCalendario')?.addEventListener('click', () =
     if (!table) return;
     const wb = XLSX.utils.table_to_book(table, { sheet: "Calendario" });
     XLSX.writeFile(wb, `Calendario_Mantenimiento_Calibracion_${new Date().toISOString().split('T')[0]}.xlsx`);
+});
+
+const encuestaPreguntasAdmin = [
+    { key: 'atencion', texto: '¿Cómo califica la atención recibida para este tipo de servicio?' },
+    { key: 'servicioOfertado', texto: '¿El servicio recibido ha respondido a los términos y características ofertadas?' },
+    { key: 'plazos', texto: '¿El cumplimiento de plazos del servicio estuvo dentro de lo ofrecido y esperado?' },
+    { key: 'resultados', texto: '¿La información, datos y resultados obtenidos del servicio fueron de su satisfacción?' },
+    { key: 'comparacion', texto: 'En comparación a servicios similares brindados por otras instituciones, ¿cómo califica el servicio del SENATI? (sólo si es aplicable)' }
+];
+const encuestaFrecuenciasAdmin = {
+    '1-2': '1 ó 2 veces',
+    '3-5': '3 a 5 veces',
+    'mas-de-5': 'Más de 5 veces'
+};
+let encuestasAdminCargadas = false;
+let encuestasAdminCargando = false;
+let encuestasAdminPorId = new Map();
+let encuestaAuditActual = null;
+let elementoConFocoAntesDeVista = null;
+
+function escaparHtmlEncuesta(valor) {
+    return String(valor ?? '').replace(/[&<>"']/g, caracter => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    }[caracter]));
+}
+
+function fechaEncuestaAdmin(datos) {
+    if (datos?.fechaHora && typeof datos.fechaHora.toDate === 'function') {
+        return datos.fechaHora.toDate();
+    }
+    if (datos?.fechaHoraLocal) {
+        const fechaLocal = new Date(datos.fechaHoraLocal);
+        if (!Number.isNaN(fechaLocal.getTime())) return fechaLocal;
+    }
+    if (datos?.fechaHora?.seconds) return new Date(datos.fechaHora.seconds * 1000);
+    return null;
+}
+
+function fechaEncuestaTexto(datos) {
+    const fecha = fechaEncuestaAdmin(datos);
+    return fecha
+        ? new Intl.DateTimeFormat('es-PE', { dateStyle: 'short', timeStyle: 'short' }).format(fecha)
+        : 'No consignada';
+}
+
+function puntuacionEncuesta(datos, clave) {
+    const valor = Number(datos?.calificaciones?.[clave]);
+    return Number.isInteger(valor) && valor >= 1 && valor <= 5 ? valor : null;
+}
+
+function promedioEncuesta(datos) {
+    const puntuaciones = encuestaPreguntasAdmin
+        .map(pregunta => puntuacionEncuesta(datos, pregunta.key))
+        .filter(valor => valor !== null);
+    return puntuaciones.length
+        ? puntuaciones.reduce((total, valor) => total + valor, 0) / puntuaciones.length
+        : null;
+}
+
+function renderizarAnalisisEncuestas(encuestas) {
+    const resumen = document.getElementById('encuestasAdminResumen');
+    const promedios = document.getElementById('encuestasPromediosBody');
+    const cuerpo = document.getElementById('encuestasAdminBody');
+    if (!resumen || !promedios || !cuerpo) return;
+
+    const frecuencias = Object.fromEntries(Object.keys(encuestaFrecuenciasAdmin).map(clave => [clave, 0]));
+    let sumaGeneral = 0;
+    let cantidadGeneral = 0;
+    encuestas.forEach(encuesta => {
+        if (Object.prototype.hasOwnProperty.call(frecuencias, encuesta.frecuenciaAnual)) {
+            frecuencias[encuesta.frecuenciaAnual] += 1;
+        }
+        encuestaPreguntasAdmin.forEach(pregunta => {
+            const valor = puntuacionEncuesta(encuesta, pregunta.key);
+            if (valor !== null) {
+                sumaGeneral += valor;
+                cantidadGeneral += 1;
+            }
+        });
+    });
+
+    const promedioGeneral = cantidadGeneral ? (sumaGeneral / cantidadGeneral).toFixed(2) : '—';
+    resumen.innerHTML = `
+        <div class="survey-admin-card"><strong>${encuestas.length}</strong><span>Encuestas recibidas</span></div>
+        <div class="survey-admin-card"><strong>${promedioGeneral}</strong><span>Promedio general (1–5)</span></div>
+        <div class="survey-admin-card"><strong>${frecuencias['1-2']}</strong><span>Clientes que acuden 1 ó 2 veces al año</span></div>
+        <div class="survey-admin-card"><strong>${frecuencias['3-5']}</strong><span>Clientes que acuden de 3 a 5 veces al año</span></div>
+        <div class="survey-admin-card"><strong>${frecuencias['mas-de-5']}</strong><span>Clientes que acuden más de 5 veces al año</span></div>
+    `;
+
+    promedios.innerHTML = encuestaPreguntasAdmin.map(pregunta => {
+        const valores = encuestas
+            .map(encuesta => puntuacionEncuesta(encuesta, pregunta.key))
+            .filter(valor => valor !== null);
+        const promedio = valores.length
+            ? (valores.reduce((total, valor) => total + valor, 0) / valores.length).toFixed(2)
+            : '—';
+        return `<tr><td>${escaparHtmlEncuesta(pregunta.texto)}</td><td>${promedio}</td><td>${valores.length}</td></tr>`;
+    }).join('');
+
+    if (!encuestas.length) {
+        cuerpo.innerHTML = '<tr><td colspan="7">Todavía no hay encuestas registradas.</td></tr>';
+        return;
+    }
+
+    cuerpo.innerHTML = encuestas.map(encuesta => {
+        const promedio = promedioEncuesta(encuesta);
+        return `<tr>
+            <td>${escaparHtmlEncuesta(fechaEncuestaTexto(encuesta))}</td>
+            <td>${escaparHtmlEncuesta(encuesta.ruc || '—')}</td>
+            <td>${escaparHtmlEncuesta(encuesta.empresa || '—')}</td>
+            <td>${escaparHtmlEncuesta(encuesta.contacto || '—')}</td>
+            <td>${promedio === null ? '—' : promedio.toFixed(2)}</td>
+            <td>${escaparHtmlEncuesta(encuestaFrecuenciasAdmin[encuesta.frecuenciaAnual] || '—')}</td>
+            <td><div class="survey-admin-actions">
+                <button type="button" data-encuesta-accion="ver" data-encuesta-id="${escaparHtmlEncuesta(encuesta.id)}">Visualizar</button>
+                <button type="button" class="download-survey" data-encuesta-accion="descargar" data-encuesta-id="${escaparHtmlEncuesta(encuesta.id)}">Descargar PDF</button>
+            </div></td>
+        </tr>`;
+    }).join('');
+}
+
+window.cargarEncuestasAdmin = async function(forzarActualizacion = false) {
+    const estado = document.getElementById('encuestasAdminStatus');
+    const boton = document.getElementById('btnActualizarEncuestas');
+    if (encuestasAdminCargando || (encuestasAdminCargadas && !forzarActualizacion)) return;
+    encuestasAdminCargando = true;
+    if (boton) boton.disabled = true;
+    if (estado) estado.textContent = 'Cargando encuestas…';
+
+    try {
+        const snapshot = await getDocs(collection(db, 'encuestas'));
+        const encuestas = snapshot.docs.map(documento => ({
+            ...documento.data(),
+            id: documento.id
+        }));
+        encuestas.sort((a, b) => (fechaEncuestaAdmin(b)?.getTime() || 0) - (fechaEncuestaAdmin(a)?.getTime() || 0));
+        encuestasAdminPorId = new Map(encuestas.map(encuesta => [encuesta.id, encuesta]));
+        renderizarAnalisisEncuestas(encuestas);
+        encuestasAdminCargadas = true;
+        if (estado) estado.textContent = `Se cargaron ${encuestas.length} encuestas.`;
+    } catch (error) {
+        console.error('No se pudieron cargar las encuestas para el panel administrativo.', error);
+        if (estado) {
+            estado.textContent = error.code === 'permission-denied'
+                ? 'No tienes permiso para leer las encuestas. Verifica que hayas iniciado sesión con una cuenta autorizada.'
+                : 'No fue posible cargar las encuestas. Verifica la conexión e intenta actualizar nuevamente.';
+        }
+    } finally {
+        encuestasAdminCargando = false;
+        if (boton) boton.disabled = false;
+    }
+};
+
+function construirEncuestaAuditable(encuesta) {
+    const detalle = (etiqueta, valor) => `<tr><th>${etiqueta}</th><td>${escaparHtmlEncuesta(valor || 'No consignado')}</td></tr>`;
+    const filasPreguntas = encuestaPreguntasAdmin.map(pregunta => {
+        const valor = puntuacionEncuesta(encuesta, pregunta.key);
+        const celdasPuntuacion = [1, 2, 3, 4, 5]
+            .map(puntuacion => `<td class="audit-score">${valor === puntuacion ? 'X' : ''}</td>`)
+            .join('');
+        return `<tr><td>${escaparHtmlEncuesta(pregunta.texto)}</td>${celdasPuntuacion}</tr>`;
+    }).join('');
+    const frecuencia = encuestaFrecuenciasAdmin[encuesta.frecuenciaAnual] || 'No consignada';
+    const opcionesFrecuencia = Object.entries(encuestaFrecuenciasAdmin).map(([clave, texto]) =>
+        `<span>${encuesta.frecuenciaAnual === clave ? '[X]' : '[ ]'} ${escaparHtmlEncuesta(texto)}</span>`
+    ).join('&nbsp;&nbsp;&nbsp;');
+
+    return `<article class="audit-report">
+        <div class="audit-header">
+            <span class="audit-brand">CTTC</span>
+            <strong>CENTRO TECNOLÓGICO TEXTIL - CONFECCIONES</strong><br>
+            LABORATORIO DE CALIDAD TEXTIL<br>
+            <strong>F28-SEN-DIRG-01&nbsp;&nbsp; Rev. 02</strong>
+        </div>
+        <div class="audit-title-row">ENCUESTA DE OPINIÓN DEL CLIENTE SOBRE EL SERVICIO</div>
+        <table>
+            <tbody>
+                ${detalle('ZONAL', 'Lima - Callao')}
+                ${detalle('U.O. / C.F.P. que brinda el servicio', 'Laboratorio CTTC')}
+                ${detalle('Tipo de servicio', 'No consignado en la encuesta digital')}
+                ${detalle('Tipo de cliente (empresa / egresado)', 'No consignado en la encuesta digital')}
+                ${detalle('Razón social o nombre del cliente', encuesta.empresa)}
+                ${detalle('RUC', encuesta.ruc)}
+                ${detalle('Nombre del contacto', encuesta.contacto)}
+                ${detalle('Actividad principal', 'No consignada en la encuesta digital')}
+                ${detalle('Fecha y hora', fechaEncuestaTexto(encuesta))}
+            </tbody>
+        </table>
+        <h2>INSTRUCCIONES</h2>
+        <div class="audit-instructions">
+            <p>A. Los resultados de esta encuesta servirán para mejorar los servicios que ofrece el SENATI.</p>
+            <p>B. Agradecemos sea objetivo e imparcial.</p>
+            <p>C. La escala de calificaciones es de 1 a 5, siendo 1 el calificativo más bajo.</p>
+            <p>D. Todas las preguntas deben ser calificadas.</p>
+        </div>
+        <h2>CALIFICACIÓN DEL SERVICIO</h2>
+        <table class="audit-rating-table">
+            <thead><tr><th class="audit-question-col">Pregunta</th><th class="audit-score">1</th><th class="audit-score">2</th><th class="audit-score">3</th><th class="audit-score">4</th><th class="audit-score">5</th></tr></thead>
+            <tbody>${filasPreguntas}</tbody>
+        </table>
+        <h2>Anualmente, ¿cuántas veces acude al SENATI cuando requiere este servicio?</h2>
+        <div class="audit-instructions">${opcionesFrecuencia}</div>
+        <h2>¡Su opinión es muy importante! Por favor, indique sugerencias y/o observaciones:</h2>
+        <div class="audit-comments">${escaparHtmlEncuesta(encuesta.sugerencias || 'Sin sugerencias u observaciones consignadas.')}</div>
+        <table class="audit-signatures">
+            <tbody><tr>
+                <td><strong>Nombre y firma del cliente</strong><br>${escaparHtmlEncuesta(encuesta.contacto || 'No consignado')}<br>Firma: No consignada</td>
+                <td><strong>Nombre y firma del funcionario que aplica la encuesta</strong><br>No consignado<br>Firma: No consignada</td>
+            </tr></tbody>
+        </table>
+        <p class="audit-note">Documento generado desde la encuesta digital registrada. Los campos que no forman parte del formulario digital se muestran como “No consignado”.</p>
+    </article>`;
+}
+
+function abrirVistaEncuesta(encuesta) {
+    const modal = document.getElementById('surveyAuditModal');
+    const vista = document.getElementById('surveyAuditPreview');
+    if (!modal || !vista) return;
+    encuestaAuditActual = encuesta;
+    elementoConFocoAntesDeVista = document.activeElement;
+    vista.innerHTML = construirEncuestaAuditable(encuesta);
+    modal.setAttribute('aria-hidden', 'false');
+    document.getElementById('btnDescargarEncuestaPreview')?.focus();
+}
+
+function cerrarVistaEncuesta() {
+    const modal = document.getElementById('surveyAuditModal');
+    if (!modal) return;
+    modal.setAttribute('aria-hidden', 'true');
+    encuestaAuditActual = null;
+    if (elementoConFocoAntesDeVista instanceof HTMLElement) elementoConFocoAntesDeVista.focus();
+}
+
+async function descargarEncuestaPdf(encuesta) {
+    const estado = document.getElementById('encuestasAdminStatus');
+    if (typeof window.html2pdf !== 'function') {
+        throw new Error('No está disponible la herramienta de generación de PDF.');
+    }
+
+    const contenedor = document.createElement('div');
+    contenedor.style.position = 'absolute';
+    contenedor.style.left = '-10000px';
+    contenedor.style.top = '0';
+    contenedor.style.width = '794px';
+    contenedor.innerHTML = construirEncuestaAuditable(encuesta);
+    document.body.appendChild(contenedor);
+
+    const fecha = fechaEncuestaAdmin(encuesta);
+    const fechaArchivo = fecha
+        ? `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}-${String(fecha.getDate()).padStart(2, '0')}`
+        : 'sin-fecha';
+    const rucArchivo = String(encuesta.ruc || 'sin-ruc').replace(/[^\dA-Za-z-]/g, '');
+    try {
+        await window.html2pdf().set({
+            margin: 8,
+            filename: `Encuesta_Satisfaccion_${rucArchivo}_${fechaArchivo}.pdf`,
+            image: { type: 'jpeg', quality: 0.98 },
+            html2canvas: { scale: 2, useCORS: true, logging: false },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] }
+        }).from(contenedor.firstElementChild).save();
+        if (estado) estado.textContent = `PDF descargado para el RUC ${encuesta.ruc || 'no consignado'}.`;
+    } finally {
+        contenedor.remove();
+    }
+}
+
+document.getElementById('btnActualizarEncuestas')?.addEventListener('click', () => {
+    window.cargarEncuestasAdmin(true);
+});
+
+document.getElementById('encuestasAdminBody')?.addEventListener('click', async event => {
+    const boton = event.target.closest('[data-encuesta-accion]');
+    if (!boton) return;
+    const encuesta = encuestasAdminPorId.get(boton.dataset.encuestaId);
+    if (!encuesta) return;
+
+    if (boton.dataset.encuestaAccion === 'ver') {
+        abrirVistaEncuesta(encuesta);
+        return;
+    }
+    if (boton.dataset.encuestaAccion === 'descargar') {
+        const estado = document.getElementById('encuestasAdminStatus');
+        if (estado) estado.textContent = 'Generando el PDF…';
+        try {
+            await descargarEncuestaPdf(encuesta);
+        } catch (error) {
+            console.error('No se pudo generar el PDF de la encuesta.', error);
+            if (estado) estado.textContent = `No fue posible generar el PDF: ${error.message}`;
+        }
+    }
+});
+
+document.getElementById('btnDescargarEncuestaPreview')?.addEventListener('click', async () => {
+    if (!encuestaAuditActual) return;
+    const boton = document.getElementById('btnDescargarEncuestaPreview');
+    if (boton) boton.disabled = true;
+    try {
+        await descargarEncuestaPdf(encuestaAuditActual);
+    } catch (error) {
+        console.error('No se pudo generar el PDF de la encuesta.', error);
+        alert(`No fue posible generar el PDF: ${error.message}`);
+    } finally {
+        if (boton) boton.disabled = false;
+    }
+});
+
+document.getElementById('btnCerrarEncuestaPreview')?.addEventListener('click', cerrarVistaEncuesta);
+document.getElementById('surveyAuditModal')?.addEventListener('click', event => {
+    if (event.target.id === 'surveyAuditModal') cerrarVistaEncuesta();
+});
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && document.getElementById('surveyAuditModal')?.getAttribute('aria-hidden') === 'false') {
+        cerrarVistaEncuesta();
+    }
 });

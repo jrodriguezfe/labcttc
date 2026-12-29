@@ -1,0 +1,88 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function validSurvey(data) {
+      return data.keys().hasAll([
+          'ruc', 'empresa', 'contacto', 'fechaHora',
+          'fechaHoraLocal', 'sugerencias', 'frecuenciaAnual', 'calificaciones'
+        ])
+        && data.keys().hasOnly([
+          'ruc', 'empresa', 'contacto', 'fechaHora',
+          'fechaHoraLocal', 'sugerencias', 'frecuenciaAnual', 'calificaciones'
+        ])
+        && data.ruc is string
+        && data.ruc.matches('^[0-9]{11}$')
+        && data.empresa is string
+        && data.empresa.size() > 0
+        && data.empresa.size() <= 160
+        && data.contacto is string
+        && data.contacto.size() > 0
+        && data.contacto.size() <= 120
+        && data.fechaHora == request.time
+        && data.fechaHoraLocal is string
+        && data.fechaHoraLocal.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$')
+        && data.sugerencias is string
+        && data.sugerencias.size() <= 1000
+        && data.frecuenciaAnual in ['1-2', '3-5', 'mas-de-5']
+        && data.calificaciones is map
+        && data.calificaciones.keys().hasAll([
+          'atencion', 'servicioOfertado', 'plazos', 'resultados', 'comparacion'
+        ])
+        && data.calificaciones.keys().hasOnly([
+          'atencion', 'servicioOfertado', 'plazos', 'resultados', 'comparacion'
+        ])
+        && data.calificaciones.atencion is int
+        && data.calificaciones.atencion >= 1
+        && data.calificaciones.atencion <= 5
+        && data.calificaciones.servicioOfertado is int
+        && data.calificaciones.servicioOfertado >= 1
+        && data.calificaciones.servicioOfertado <= 5
+        && data.calificaciones.plazos is int
+        && data.calificaciones.plazos >= 1
+        && data.calificaciones.plazos <= 5
+        && data.calificaciones.resultados is int
+        && data.calificaciones.resultados >= 1
+        && data.calificaciones.resultados <= 5
+        && data.calificaciones.comparacion is int
+        && data.calificaciones.comparacion >= 1
+        && data.calificaciones.comparacion <= 5;
+    }
+
+    function linkedSurveyMatches(ruc, surveyId, empresa, contacto) {
+      let surveyPath = /databases/$(database)/documents/encuestas/$(surveyId);
+      let survey = getAfter(surveyPath).data;
+      return existsAfter(surveyPath)
+        && survey.ruc == ruc
+        && survey.empresa == empresa
+        && survey.contacto == contacto;
+    }
+
+    function validLookup(ruc) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['empresa', 'contacto', 'surveyId'])
+        && data.keys().hasOnly(['empresa', 'contacto', 'surveyId'])
+        && data.empresa is string
+        && data.empresa.size() > 0
+        && data.empresa.size() <= 160
+        && data.contacto is string
+        && data.contacto.size() > 0
+        && data.contacto.size() <= 120
+        && data.surveyId is string
+        && data.surveyId.matches('^[A-Za-z0-9]{20}$')
+        && linkedSurveyMatches(ruc, data.surveyId, data.empresa, data.contacto);
+    }
+
+    match /encuestas/{surveyId} {
+      allow create: if request.auth == null && validSurvey(request.resource.data);
+    }
+
+    match /encuestas_ruc/{ruc} {
+      allow get: if request.auth == null && ruc.matches('^[0-9]{11}$');
+      allow create, update: if request.auth == null && validLookup(ruc);
+    }
+
+    match /{document=**} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}
